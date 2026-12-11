@@ -134,7 +134,7 @@ public class ESController {
 	}
 
 	@GET
-	@Path(ApiConstants.SPECIESINFO + "/{userIds}")
+	@Path(ApiConstants.SPECIESINFO + "/{taxonIds}")
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Fetch details of species", description = "Returns a species id for list of taxonIds")
@@ -142,9 +142,9 @@ public class ESController {
 			@ApiResponse(responseCode = "200", description = "Success", content = @Content(schema = @Schema(implementation = Map.class))),
 			@ApiResponse(responseCode = "400", description = "Exception"),
 			@ApiResponse(responseCode = "500", description = "ERROR") })
-	public Response getSpeciesInfo(@PathParam("userIds") String userIds) {
+	public Response getSpeciesInfo(@PathParam("taxonIds") String taxonIds) {
 		try {
-			Map<Long, Long> result = elasticSearchService.speciesInfo(userIds);
+			Map<Long, Long> result = elasticSearchService.speciesInfo(taxonIds);
 			return Response.status(Status.OK).entity(result).build();
 		} catch (Exception e) {
 			return Response.status(Status.BAD_REQUEST).build();
@@ -1174,29 +1174,26 @@ public class ESController {
 					.build();
 		}
 	}
-	
+
 	@POST
 	@Path("/bulk" + ApiConstants.MATCH)
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Bulk Match In Elastic (etd / name / canonical_form)", description = "Result i is the ranked list of matches for query i (empty list if none)")
 	@ApiResponses({
-			// Body is List<List<ExtendedTaxonDefinition>>. Declared as Object because
-			// Swagger can't describe nested arrays; the client converts it.
 			@ApiResponse(responseCode = "200", description = "Success", content = @Content(schema = @Schema(implementation = Object.class))),
 			@ApiResponse(responseCode = "500", description = "ERROR") })
 	public Response bulkMatch(List<TaxonMatchQuery> queries) {
- 
+
 		if (queries == null || queries.isEmpty()) {
 			return Response.status(Response.Status.OK).entity(new ArrayList<>()).build();
 		}
- 
+
 		String index = utilityMethods.getEsIndexConstants("etd");
- 
+
 		try {
 			List<List<ExtendedTaxonDefinition>> results = elasticSearchService.bulkMatchPhrase(index, queries);
- 
-			// Same ranking as the single match endpoint, applied per query
+
 			for (int i = 0; i < results.size(); i++) {
 				List<ExtendedTaxonDefinition> records = results.get(i);
 				if (records.size() > 1) {
@@ -1210,15 +1207,13 @@ public class ESController {
 			return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
 		}
 	}
-	
+
 	@POST
 	@Path("/bulk/speciesIds")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Get species ids for many taxon concept ids", description = "Returns a map of taxonConceptId -> speciesId. Taxon concepts with no (non-deleted) species are left out.")
 	@ApiResponses({
-			// Body is Map<Long, Long>. Declared as Object so the generated client
-			// doesn't guess a wrong type; the client casts it.
 			@ApiResponse(responseCode = "200", description = "Success", content = @Content(schema = @Schema(implementation = Object.class))),
 			@ApiResponse(responseCode = "500", description = "ERROR") })
 	public Response getBulkSpeciesIds(List<Long> taxonConceptIds) {

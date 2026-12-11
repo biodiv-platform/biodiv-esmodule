@@ -369,8 +369,6 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 
 			logger.info(" For index: {}, type: {}, bulk update id: {}, the status is {}", indexParam, typeParam,
 					item.id(), queryStatus);
-			
-			System.out.println(failureReason);
 
 			responses.add(new MapQueryResponse(queryStatus, failureReason.toString()));
 		}
@@ -680,41 +678,36 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 	}
 
 	public Map<Long, Long> speciesInfo(String taxonIds) {
-	    List<String> ids = Arrays.asList(taxonIds.split(","));
-	    Map<Long, Long> result = new HashMap<>();
-	    if (ids.isEmpty()) {
-	        return result;
-	    }
+		List<String> ids = Arrays.asList(taxonIds.split(","));
+		Map<Long, Long> result = new HashMap<>();
+		if (ids.isEmpty()) {
+			return result;
+		}
 
-	    List<FieldValue> fieldValues = ids.stream()
-	            .map(FieldValue::of)
-	            .collect(Collectors.toList());
+		List<FieldValue> fieldValues = ids.stream().map(FieldValue::of).collect(Collectors.toList());
 
-	    Query query = TermsQuery.of(t -> t
-	            .field("species.taxonConceptId")
-	            .terms(v -> v.value(fieldValues)))
-	            ._toQuery();
+		Query query = TermsQuery.of(t -> t.field("species.taxonConceptId").terms(v -> v.value(fieldValues)))._toQuery();
 
-	    try {
-	        SearchResponse<Map> response = client.getClient()
-	                .search(s -> s.index("extended_species").query(query).size(ids.size()), Map.class);
+		try {
+			SearchResponse<Map> response = client.getClient()
+					.search(s -> s.index("extended_species").query(query).size(ids.size()), Map.class);
 
-	        for (Hit<Map> hit : response.hits().hits()) {
-	            Map<String, Object> sourceMap = hit.source();
-	            if (sourceMap == null) {
-	                continue;
-	            }
+			for (Hit<Map> hit : response.hits().hits()) {
+				Map<String, Object> sourceMap = hit.source();
+				if (sourceMap == null) {
+					continue;
+				}
 
-	           Long speciesId = (Long) sourceMap.get("species.id");
-	           Long taxonId = (Long) sourceMap.get("species.species.taxonConceptId");
-	           
-	           result.put(taxonId, speciesId);
-	        }
-	    } catch (Exception e) {
-	        logger.error("Error fetching species info for taxonIds={}", taxonIds, e);
-	    }
+				Long speciesId = (Long) sourceMap.get("species.id");
+				Long taxonId = (Long) sourceMap.get("species.species.taxonConceptId");
 
-	    return result;
+				result.put(taxonId, speciesId);
+			}
+		} catch (Exception e) {
+			logger.error("Error fetching species info for taxonIds={}", taxonIds, e);
+		}
+
+		return result;
 	}
 
 	private MapDocument aggregateSearchGeo(String index, String field, Integer precision, Query query)
@@ -1480,36 +1473,25 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 
 		String cleanText = text.trim();
 
-		// The n-gram analysed field matches the text anywhere inside a word (e.g. "aves" in "flavescens"),
-		// and names that merely contain it outscore the exact name. The ".raw" keyword subfield holds the
-		// whole lowercased name, so exact and starts-with matches on it are boosted into separate score bands:
-		// exact (~11000+) > starts with (~1000+) > contains only (< ~250).
 		String rawField = normalizedField + ".raw";
 		String lowerText = cleanText.toLowerCase();
 
 		try {
-			SearchResponse<Map> searchResponse = client
-					.getClient().search(
-							s -> s.index(index).size(100)
-									.source(src -> src.filter(
-											f -> f.excludes(Arrays.asList(Constants.TIMESTAMP, Constants.VERSION))))
-									.query(q -> q.bool(b -> {
-										// exact whole-name match
-										b.should(sh -> sh.constantScore(cs -> cs
-												.filter(fq -> fq.term(t -> t.field(rawField).value(lowerText)))
-												.boost(10000f)));
-										// whole name starts with the text (skipped for 1-2 chars to keep it cheap)
-										if (lowerText.length() >= 3) {
-											b.should(sh -> sh.constantScore(cs -> cs
-													.filter(fq -> fq.prefix(p -> p.field(rawField).value(lowerText)))
+			SearchResponse<Map> searchResponse = client.getClient()
+					.search(s -> s.index(index).size(100).source(
+							src -> src.filter(f -> f.excludes(Arrays.asList(Constants.TIMESTAMP, Constants.VERSION))))
+							.query(q -> q.bool(b -> {
+								b.should(sh -> sh.constantScore(cs -> cs
+										.filter(fq -> fq.term(t -> t.field(rawField).value(lowerText))).boost(10000f)));
+								if (lowerText.length() >= 3) {
+									b.should(sh -> sh.constantScore(
+											cs -> cs.filter(fq -> fq.prefix(p -> p.field(rawField).value(lowerText)))
 													.boost(1000f)));
-										}
-										// original n-gram match: text appears anywhere in the name
-										b.should(sh -> sh.matchPhrasePrefix(
-												m -> m.field(normalizedField).query(cleanText).maxExpansions(1024)));
-										return b.minimumShouldMatch("1");
-									})),
-							Map.class);
+								}
+								b.should(sh -> sh.matchPhrasePrefix(
+										m -> m.field(normalizedField).query(cleanText).maxExpansions(1024)));
+								return b.minimumShouldMatch("1");
+							})), Map.class);
 
 			return mapSearchHits(searchResponse, classMapped);
 
@@ -2650,20 +2632,18 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		UpdateByQueryResponse response = client.getClient().updateByQuery(updateByQueryRequest);
 		logger.info("UpdateByQuery Observation task ID: {}", response.task());
 	}
-	
-	public void observationBulkUpdateByTaxonId(List<TaxonomyBulkUpdateData> taxonomyData, Query filterQuery) throws IOException {
+
+	public void observationBulkUpdateByTaxonId(List<TaxonomyBulkUpdateData> taxonomyData, Query filterQuery)
+			throws IOException {
 		if (taxonomyData == null || taxonomyData.isEmpty()) {
 			logger.warn("observationBulkUpdateByTaxonId: no updates, skipping");
 			return;
 		}
-		
-		ObjectMapper mapper = new ObjectMapper();
 
-		// Build a real list of maps so "updates" is sent as a JSON array, not a string
 		List<Map<String, Object>> updates = new ArrayList<>();
 		for (TaxonomyBulkUpdateData d : taxonomyData) {
 			if (d == null || d.getTargetId() == null) {
-				continue; // skip empty placeholder entries
+				continue;
 			}
 			Map<String, Object> m = new HashMap<>();
 			m.put("targetId", d.getTargetId());
@@ -2677,15 +2657,15 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 			m.put("newId", d.getNewId());
 			m.put("transferSynonymIds", d.getTransferSynonymIds());
 			if (d.getAcceptedBreadCrumbs() != null) {
-			    List<Map<String, Object>> crumbs = new ArrayList<>();
-			    for (Breadcrumb b : d.getAcceptedBreadCrumbs()) {
-			        Map<String, Object> c = new HashMap<>();
-			        c.put("taxon_id", b.getTaxonId());
-			        c.put("taxon_name", b.getTaxonName());
-			        c.put("taxon_rank", b.getTaxonRank());
-			        crumbs.add(c);
-			    }
-			    m.put("acceptedBreadCrumbs", crumbs);
+				List<Map<String, Object>> crumbs = new ArrayList<>();
+				for (Breadcrumb b : d.getAcceptedBreadCrumbs()) {
+					Map<String, Object> c = new HashMap<>();
+					c.put("taxon_id", b.getTaxonId());
+					c.put("taxon_name", b.getTaxonName());
+					c.put("taxon_rank", b.getTaxonRank());
+					crumbs.add(c);
+				}
+				m.put("acceptedBreadCrumbs", crumbs);
 			}
 			updates.add(m);
 		}
@@ -2714,19 +2694,19 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		UpdateByQueryResponse response = client.getClient().updateByQuery(updateByQueryRequest);
 		logger.info("BulkUpdateByQuery Observation task ID: {}", response.task());
 	}
-	
-	public void speciesBulkUpdateByTaxonId(List<TaxonomyBulkUpdateData> taxonomyData, Query filterQuery) throws IOException {
+
+	public void speciesBulkUpdateByTaxonId(List<TaxonomyBulkUpdateData> taxonomyData, Query filterQuery)
+			throws IOException {
 		if (taxonomyData == null || taxonomyData.isEmpty()) {
 			logger.warn("observationBulkUpdateByTaxonId: no updates, skipping");
 			return;
 		}
 
-		// Build a real list of maps so "updates" is sent as a JSON array, not a string
 		List<Map<String, Object>> updates = new ArrayList<>();
 		ObjectMapper mapper = new ObjectMapper();
 		for (TaxonomyBulkUpdateData d : taxonomyData) {
 			if (d == null || d.getTargetId() == null) {
-				continue; // skip empty placeholder entries
+				continue;
 			}
 			Map<String, Object> m = new HashMap<>();
 			m.put("targetId", d.getTargetId());
@@ -2740,15 +2720,15 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 			m.put("newId", d.getNewId());
 			m.put("transferSynonymIds", d.getTransferSynonymIds());
 			if (d.getAcceptedBreadCrumbs() != null) {
-			    List<Map<String, Object>> crumbs = new ArrayList<>();
-			    for (Breadcrumb b : d.getAcceptedBreadCrumbs()) {
-			        Map<String, Object> c = new HashMap<>();
-			        c.put("taxon_id", b.getTaxonId());
-			        c.put("taxon_name", b.getTaxonName());
-			        c.put("taxon_rank", b.getTaxonRank());
-			        crumbs.add(c);
-			    }
-			    m.put("acceptedBreadCrumbs", crumbs);
+				List<Map<String, Object>> crumbs = new ArrayList<>();
+				for (Breadcrumb b : d.getAcceptedBreadCrumbs()) {
+					Map<String, Object> c = new HashMap<>();
+					c.put("taxon_id", b.getTaxonId());
+					c.put("taxon_name", b.getTaxonName());
+					c.put("taxon_rank", b.getTaxonRank());
+					crumbs.add(c);
+				}
+				m.put("acceptedBreadCrumbs", crumbs);
 			}
 			updates.add(m);
 		}
@@ -2763,7 +2743,7 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		Map<String, JsonData> params = new HashMap<>();
 		params.put("updates", JsonData.of(updates));
 		params.put("timestamp", JsonData.of(Instant.now().toString()));
-		
+
 		String painlessScript = ESmoduleConfig.fetchFileAsString("scripts/bulkSpeciesTaxonomy.painless");
 
 		Script script = Script.of(
@@ -2776,7 +2756,7 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 
 		UpdateByQueryResponse response = client.getClient().updateByQuery(updateByQueryRequest);
 		logger.info("BulkUpdateByQuery Species task ID: {}", response.task());
-		
+
 	}
 
 	public void speciesUpdateByTaxonId(TaxonomyUpdateData taxonomyData, Query speciesQuery) throws IOException {
@@ -2860,28 +2840,26 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		}
 		return JsonData.of(value);
 	}
-	
+
 	private static final int MSEARCH_BATCH_SIZE = 200;
-	 
+
 	private static final String SCIENTIFIC_FIELD = "name.raw";
 	private static final String CANONICAL_FIELD = "canonical_form.keyword";
- 
+
 	@Override
 	public List<List<ExtendedTaxonDefinition>> bulkMatchPhrase(String index, List<TaxonMatchQuery> queries) {
- 
-		// Result slot per input query, in input order; empty list = no match
+
 		List<List<ExtendedTaxonDefinition>> out = new ArrayList<>(queries.size());
 		for (int i = 0; i < queries.size(); i++) {
 			out.add(new ArrayList<>());
 		}
- 
-		// ---- De-duplicate identical (scientificText, canonicalText) pairs ----
+
 		Map<String, TaxonMatchQuery> uniqueQueries = new LinkedHashMap<>();
 		Map<String, List<Integer>> positions = new HashMap<>();
 		for (int i = 0; i < queries.size(); i++) {
 			TaxonMatchQuery q = queries.get(i);
 			if (q == null || q.getCanonicalText() == null || q.getCanonicalText().isBlank()) {
-				continue; // nothing to match on
+				continue;
 			}
 			String key = matchKey(q);
 			uniqueQueries.putIfAbsent(key, q);
@@ -2890,17 +2868,13 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		if (uniqueQueries.isEmpty()) {
 			return out;
 		}
- 
+
 		Map<String, List<ExtendedTaxonDefinition>> resultsByKey = new HashMap<>();
- 
-		// ---- Pass 1: primary query (scientific AND canonical, or canonical only) ----
+
 		List<String> noHitKeys = new ArrayList<>();
 		runMsearch(index, new ArrayList<>(uniqueQueries.keySet()), key -> primaryQuery(uniqueQueries.get(key)),
 				resultsByKey, noHitKeys);
- 
-		// ---- Pass 2: canonical-only fallback, same as matchPhrase() ----
-		// Only needed where pass 1 also used the scientific name; otherwise it
-		// would just repeat the same query.
+
 		List<String> fallbackKeys = new ArrayList<>();
 		for (String key : noHitKeys) {
 			if (hasText(uniqueQueries.get(key).getScientificText())) {
@@ -2910,52 +2884,45 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		if (!fallbackKeys.isEmpty()) {
 			runMsearch(index, fallbackKeys, key -> canonicalOnlyQuery(uniqueQueries.get(key)), resultsByKey, null);
 		}
- 
-		// ---- Map results back to every original position ----
+
 		for (Map.Entry<String, List<Integer>> entry : positions.entrySet()) {
 			List<ExtendedTaxonDefinition> matched = resultsByKey.get(entry.getKey());
 			if (matched == null) {
 				continue;
 			}
 			for (Integer pos : entry.getValue()) {
-				// Own copy per slot, so ranking one slot can't affect another
 				out.set(pos, new ArrayList<>(matched));
 			}
 		}
 		return out;
 	}
- 
-	/**
-	 * Runs one sub-search per key via _msearch, in batches. Results with hits go
-	 * into {@code results}; keys with zero hits are added to {@code noHitKeys}
-	 * (if not null). Failed sub-searches / batches are logged and left empty.
-	 */
+
 	private void runMsearch(String index, List<String> keys, Function<String, Query> queryFor,
 			Map<String, List<ExtendedTaxonDefinition>> results, List<String> noHitKeys) {
- 
+
 		for (int start = 0; start < keys.size(); start += MSEARCH_BATCH_SIZE) {
 			List<String> batch = keys.subList(start, Math.min(start + MSEARCH_BATCH_SIZE, keys.size()));
- 
+
 			List<RequestItem> items = new ArrayList<>(batch.size());
 			for (String key : batch) {
 				Query query = queryFor.apply(key);
-				items.add(RequestItem.of(r -> r.header(h -> h.index(index)).body(b -> b.query(query).size(10000)
-						.source(src -> src.filter(f -> f.excludes(Arrays.asList(Constants.TIMESTAMP, Constants.VERSION)))))));
+				items.add(RequestItem.of(r -> r.header(h -> h.index(index)).body(b -> b.query(query).size(10000).source(
+						src -> src.filter(f -> f.excludes(Arrays.asList(Constants.TIMESTAMP, Constants.VERSION)))))));
 			}
- 
+
 			try {
 				MsearchResponse<Map> response = client.getClient().msearch(m -> m.searches(items), Map.class);
 				List<MultiSearchResponseItem<Map>> responses = response.responses();
- 
+
 				for (int j = 0; j < Math.min(responses.size(), batch.size()); j++) {
 					String key = batch.get(j);
 					MultiSearchResponseItem<Map> item = responses.get(j);
- 
+
 					if (item.isFailure()) {
 						logger.error("msearch sub-query failed for '{}': {}", key, item.failure().error().reason());
 						continue;
 					}
- 
+
 					List<Hit<Map>> hits = item.result().hits().hits();
 					if (hits.isEmpty()) {
 						if (noHitKeys != null) {
@@ -2970,34 +2937,30 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 			}
 		}
 	}
- 
+
 	private Query primaryQuery(TaxonMatchQuery q) {
 		BoolQuery.Builder bool = new BoolQuery.Builder();
 		if (hasText(q.getScientificText())) {
-			bool.must(m -> m.match(mm -> mm.field(SCIENTIFIC_FIELD).query(q.getScientificText()).operator(Operator.And)));
+			bool.must(
+					m -> m.match(mm -> mm.field(SCIENTIFIC_FIELD).query(q.getScientificText()).operator(Operator.And)));
 		}
 		bool.must(m -> m.matchPhrase(mp -> mp.field(CANONICAL_FIELD).query(q.getCanonicalText())));
 		return bool.build()._toQuery();
 	}
- 
+
 	private Query canonicalOnlyQuery(TaxonMatchQuery q) {
 		return Query.of(qb -> qb.matchPhrase(mp -> mp.field(CANONICAL_FIELD).query(q.getCanonicalText())));
 	}
- 
+
 	private static String matchKey(TaxonMatchQuery q) {
 		String sci = q.getScientificText() != null ? q.getScientificText() : "";
 		return sci + "\u0000" + q.getCanonicalText();
 	}
- 
+
 	private static boolean hasText(String s) {
 		return s != null && !s.isEmpty();
 	}
- 
-	/**
-	 * Converts _msearch hits to ExtendedTaxonDefinition. Same conversion as
-	 * processElasticResponse(); named separately so it doesn't clash with the
-	 * existing processHits(). Existing methods are left unchanged.
-	 */
+
 	private List<ExtendedTaxonDefinition> convertMsearchHits(List<Hit<Map>> hits) {
 		List<ExtendedTaxonDefinition> matchedResults = new ArrayList<>();
 		for (Hit<Map> hit : hits) {
@@ -3011,43 +2974,45 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		}
 		return matchedResults;
 	}
-	
+
 	private static final String EXTENDED_SPECIES_INDEX = "extended_species_v1.0";
 	private static final String SPECIES_TAXON_CONCEPT_FIELD = "species.taxonConceptId";
 	private static final String SPECIES_ID_FIELD = "species.id";
 	private static final String SPECIES_DELETED_FIELD = "species.isDeleted";
- 
+
 	/** Taxon concept ids per terms query. */
 	private static final int SPECIES_ID_BATCH_SIZE = 1000;
- 
+
 	@Override
 	public Map<Long, Long> getSpeciesIdsByTaxonConceptIds(List<Long> taxonConceptIds) {
 		Map<Long, Long> out = new LinkedHashMap<>();
- 
-		// De-duplicate, drop nulls
+
 		List<Long> uniqueIds = new ArrayList<>(new LinkedHashSet<>(taxonConceptIds));
 		uniqueIds.removeIf(Objects::isNull);
- 
+
 		for (int start = 0; start < uniqueIds.size(); start += SPECIES_ID_BATCH_SIZE) {
 			List<Long> batch = uniqueIds.subList(start, Math.min(start + SPECIES_ID_BATCH_SIZE, uniqueIds.size()));
 			List<FieldValue> values = batch.stream().map(FieldValue::of).collect(Collectors.toList());
- 
+
 			try {
-				SearchResponse<Map> response = client.getClient().search(s -> s.index(EXTENDED_SPECIES_INDEX)
-						.size(10000)
-						// Only fetch the two fields we need — the documents are large
-						.source(src -> src.filter(f -> f.includes(SPECIES_ID_FIELD, SPECIES_TAXON_CONCEPT_FIELD)))
-						.query(q -> q.bool(b -> b
-								.filter(f -> f.terms(t -> t.field(SPECIES_TAXON_CONCEPT_FIELD).terms(tv -> tv.value(values))))
-								.mustNot(mn -> mn.term(t -> t.field(SPECIES_DELETED_FIELD).value(true))))),
-						Map.class);
- 
+				SearchResponse<Map> response = client
+						.getClient().search(
+								s -> s.index(EXTENDED_SPECIES_INDEX).size(10000)
+										.source(src -> src
+												.filter(f -> f.includes(SPECIES_ID_FIELD, SPECIES_TAXON_CONCEPT_FIELD)))
+										.query(q -> q.bool(b -> b
+												.filter(f -> f.terms(t -> t.field(SPECIES_TAXON_CONCEPT_FIELD)
+														.terms(tv -> tv.value(values))))
+												.mustNot(mn -> mn
+														.term(t -> t.field(SPECIES_DELETED_FIELD).value(true))))),
+								Map.class);
+
 				long total = response.hits().total() != null ? response.hits().total().value() : 0L;
 				if (total > response.hits().hits().size()) {
 					logger.warn("Species id lookup: {} hits but only {} returned for batch starting at {}", total,
 							response.hits().hits().size(), start);
 				}
- 
+
 				for (Hit<Map> hit : response.hits().hits()) {
 					Map<?, ?> source = hit.source();
 					if (source == null || !(source.get("species") instanceof Map)) {
@@ -3059,10 +3024,10 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 					if (!(taxonConceptObj instanceof Number) || !(speciesIdObj instanceof Number)) {
 						continue;
 					}
- 
+
 					Long taxonConceptId = ((Number) taxonConceptObj).longValue();
 					Long speciesId = ((Number) speciesIdObj).longValue();
- 
+
 					Long existing = out.putIfAbsent(taxonConceptId, speciesId);
 					if (existing != null && !existing.equals(speciesId)) {
 						logger.warn("Taxon concept {} has multiple species ({}, {}); keeping {}", taxonConceptId,
@@ -3075,5 +3040,5 @@ public class ElasticSearchServiceImpl extends ElasticSearchQueryUtil implements 
 		}
 		return out;
 	}
- 
+
 }
